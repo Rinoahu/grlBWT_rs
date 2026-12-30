@@ -1,0 +1,37 @@
+[package]
+name = "grlbwt"
+version = "1.0.1"
+edition = "2021"
+
+[lib]
+name = "grlbwt"
+path = "src/lib.rs"
+
+[[bin]]
+name = "grlbwt-cli"
+path = "src/bin/grlbwt-cli.rs"
+
+[[bin]]
+name = "reverse_bwt"
+path = "src/bin/reverse_bwt.rs"
+
+[[bin]]
+name = "grl2plain"
+path = "src/bin/grl2plain.rs"
+
+[[bin]]
+name = "grlbwt2rle"
+path = "src/bin/grlbwt2rle.rs"
+
+[[bin]]
+name = "split_runs"
+path = "src/bin/split_runs.rs"
+
+[[bin]]
+name = "bwt_stats"
+path = "src/bin/bwt_stats.rs"
+
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 4
