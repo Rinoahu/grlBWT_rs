@@ -33,8 +33,8 @@ fn help_text(program: &str) -> String {
             "  -f,--hbuff           Hashing step will use at most INPUT_SIZE*f bytes. O means no limit (def. 0.5)\n",
             "  -b,--run-len-bytes   Max. number of bytes to encode the run lengths in the recursive BWTs (def. 1)\n",
             "  -T,--tmp             Temporary folder (def. /tmp/grl.bwt.xxxx)\n",
-            "      --chunk-mb       Chunk size in MiB for the external-memory path (def. automatic)\n",
-            "      --external-parallel  Concurrent chunks built in the external-memory path (def. automatic)\n",
+            "      --chunk-mb       Chunk size in MiB for the external-memory path (def. 512)\n",
+            "      --external-parallel  Concurrent chunks built in the external-memory path (def. 1)\n",
             "  -v,--version         Print the software version and exit\n",
             "\n"
         ),

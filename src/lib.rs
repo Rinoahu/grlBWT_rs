@@ -16,12 +16,12 @@ static WORKER_THREADS: AtomicUsize = AtomicUsize::new(0);
 
 /// Override for the external-path chunk target in MiB, settable via
 /// [`set_external_chunk_mb`].  0 means "not set, use
-/// `GRLBWT_EXTERNAL_CHUNK_MB` or the memory-based default".
+/// `GRLBWT_EXTERNAL_CHUNK_MB` or the 512 MiB default".
 static EXTERNAL_CHUNK_MB: AtomicU64 = AtomicU64::new(0);
 
 /// Override for the number of concurrently built external-path chunks,
 /// settable via [`set_external_parallel`].  0 means "not set, use
-/// `GRLBWT_EXTERNAL_PARALLEL` or the memory-based default".
+/// `GRLBWT_EXTERNAL_PARALLEL` or the 1-chunk default".
 static EXTERNAL_PARALLEL: AtomicUsize = AtomicUsize::new(0);
 
 /// Set the number of worker threads used by the parallel phases of the
@@ -36,8 +36,8 @@ pub fn set_worker_threads(n: usize) {
 
 /// Set the target chunk size in MiB for the external-memory byte-collection
 /// path.  This takes precedence over `GRLBWT_EXTERNAL_CHUNK_MB`; passing 0
-/// restores the environment/default behavior.  The effective target is still
-/// capped at 3.9 GB internally.
+/// restores the environment/default behavior (512 MiB).  The effective target
+/// is still capped at 3.9 GB internally.
 pub fn set_external_chunk_mb(mb: u64) {
     EXTERNAL_CHUNK_MB.store(mb, Ordering::Relaxed);
 }
@@ -45,7 +45,7 @@ pub fn set_external_chunk_mb(mb: u64) {
 /// Set the number of chunks built concurrently by the external-memory
 /// byte-collection path.  This takes precedence over
 /// `GRLBWT_EXTERNAL_PARALLEL`; passing 0 restores the environment/default
-/// behavior.  Values are clamped to 1..=32 (the effective count is also
+/// behavior (1).  Values are clamped to 1..=32 (the effective count is also
 /// bounded by the number of input chunks and worker threads).
 pub fn set_external_parallel(n: usize) {
     EXTERNAL_PARALLEL.store(n.min(32), Ordering::Relaxed);
@@ -3632,6 +3632,7 @@ fn preflight_external_input(path: &str) -> Result<(), String> {
 }
 
 fn choose_external_chunk_target() -> usize {
+    const DEFAULT_CHUNK_BYTES: u64 = 512 << 20;
     let cli_mb = EXTERNAL_CHUNK_MB.load(Ordering::Relaxed);
     let override_bytes = if cli_mb > 0 {
         Some(cli_mb.saturating_mul(1 << 20))
@@ -3642,15 +3643,7 @@ fn choose_external_chunk_target() -> usize {
             .filter(|&v| v > 0)
             .map(|mb| mb.saturating_mul(1 << 20))
     };
-    let target = if let Some(v) = override_bytes {
-        v
-    } else {
-        let avail = mem_available_bytes().unwrap_or(8u64 << 30);
-        // A 32-bit SA-IS chunk peaks at roughly 7-9 bytes per input byte.
-        // Dividing available memory by 24 leaves a generous safety margin
-        // for allocator/page-cache fluctuations and for the recursive call.
-        (avail / 24).max(1 << 20)
-    };
+    let target = override_bytes.unwrap_or(DEFAULT_CHUNK_BYTES);
     let threads = worker_count().max(1);
     let mut id_bits = 0usize;
     let mut cap = 1usize;
@@ -3676,8 +3669,7 @@ fn choose_external_chunk_target() -> usize {
         .max(1)
 }
 
-fn choose_external_parallelism(target: usize, total_threads: usize) -> usize {
-    let total_threads = total_threads.max(1);
+fn choose_external_parallelism(_target: usize, _total_threads: usize) -> usize {
     let cli = EXTERNAL_PARALLEL.load(Ordering::Relaxed);
     if cli > 0 {
         return cli.min(32);
@@ -3689,17 +3681,7 @@ fn choose_external_parallelism(target: usize, total_threads: usize) -> usize {
     {
         return v.min(32);
     }
-    let avail = match mem_available_bytes() {
-        Some(a) if a > 0 => a,
-        _ => return 1,
-    };
-    // Each chunk's SA-IS peak is roughly 7-10 bytes per input byte.  Budget
-    // conservatively (12 bytes/byte) and use at most half of currently
-    // available memory for overlapping chunk builds, leaving the rest for the
-    // input batch and allocator/OS headroom.
-    let per_chunk = (target as u64).saturating_mul(12).max(1);
-    let by_mem = ((avail / 2) / per_chunk).max(1) as usize;
-    by_mem.min(8).min(total_threads).max(1)
+    1
 }
 
 fn read_next_external_chunk(

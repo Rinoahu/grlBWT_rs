@@ -65,8 +65,8 @@ Useful flags:
 | `-b, --run-len-bytes` | Max bytes per run-length field (1-5, default 1). Parsed for CLI compatibility; the induction phase is not used |
 | `-f, --hbuff` | Accepted for CLI compatibility; no effect (there is no hash-table parsing step) |
 | `-T, --tmp` | Base directory for the temporary workspace and temporary suffix-array files (default `/tmp`); the workspace folder is created and removed by the CLI, and temporary files are placed inside it |
-| `--chunk-mb` | Target chunk size in MiB for the external-memory path (default: automatic from available RAM; effective value capped at 3.9 GB). Takes precedence over `GRLBWT_EXTERNAL_CHUNK_MB`; ignored by non-external paths |
-| `--external-parallel` | Number of chunks built concurrently in the external-memory path (1-32, default automatic from available RAM/threads; takes precedence over `GRLBWT_EXTERNAL_PARALLEL`) |
+| `--chunk-mb` | Target chunk size in MiB for the external-memory path (default `512`; effective value capped at 3.9 GB). Takes precedence over `GRLBWT_EXTERNAL_CHUNK_MB`; ignored by non-external paths |
+| `--external-parallel` | Number of chunks built concurrently in the external-memory path (1-32, default `1`; takes precedence over `GRLBWT_EXTERNAL_PARALLEL`) |
 
 Parallelism: inputs of at least 1 MiB run these phases on scoped worker threads
 (at most 32): parallel positional reads for large regular input files; the input
@@ -91,17 +91,17 @@ path.
 For regular single-byte (`-a 1`) inputs larger than 2,147,483,647 bytes, and for
 smaller byte inputs when `GRLBWT_FORCE_EXTERNAL=1` is set, the builder switches to
 an external-memory collection path. It streams the input in separator-aligned
-chunks (default target: available RAM divided by 24, capped at 3.9 GB;
-`--chunk-mb N` or `GRLBWT_EXTERNAL_CHUNK_MB=N` overrides the target, with the CLI
-option taking precedence; a single line longer than the target is still kept in
-one chunk), builds each chunk's local BCR suffix array with
+chunks (default target: 512 MiB, capped at 3.9 GB; `--chunk-mb N` or
+`GRLBWT_EXTERNAL_CHUNK_MB=N` overrides the target, with the CLI option taking
+precedence; a single line longer than the target is still kept in one chunk),
+builds each chunk's local BCR suffix array with
 the same SA-IS machinery, and writes local suffix positions to temporary run
 files in the `-T` workspace (4 bytes per suffix, or 8 bytes for a chunk larger
 than 4 GiB). It then loads the original text into memory and performs a
 look-ahead k-way merge of the sorted runs, streaming the final `.rl_bwt` directly
-to the output file. Chunk builds can run in parallel batches sized from current
-available memory (`--external-parallel N` or `GRLBWT_EXTERNAL_PARALLEL=N`
-overrides the batch count, with the CLI option taking precedence); the output is
+to the output file. By default one chunk is built at a time
+(`--external-parallel N` or `GRLBWT_EXTERNAL_PARALLEL=N` overrides the batch
+count, with the CLI option taking precedence); the output is
 byte-identical for every thread count, chunk size, and parallel batch size. Chunk SA-IS arrays stay in memory because each chunk is sized to fit, and
 temporary run files require at least `4 * input_length` bytes of free space in
 the `-T` filesystem (2.23 TB for the 558,079,148,823-byte `core_nt_0.fsa`). The
@@ -111,7 +111,10 @@ that file — but this is no longer compared with available memory and does not
 reject the build). The output itself may require several TB depending on run
 count and run-length width (for random DNA, roughly 6 bytes per run with a
 5-byte run length), so reserve space on both the output filesystem and the `-T`
-filesystem. Temporary run files are removed on success and on build errors.
+filesystem. Temporary run files are removed on success and on build errors. At
+the 512 MiB default, the 558 GB file produces about 1040 chunk run files; ensure
+`ulimit -n` permits that many open files during the merge, or use e.g.
+`--chunk-mb 1024` (~545 chunks).
 
 Environment variables understood by the Rust build (all optional):
 
@@ -123,13 +126,12 @@ Environment variables understood by the Rust build (all optional):
 * `GRLBWT_FORCE_EXTERNAL=1` — force the external-memory byte-collection path on
   smaller byte inputs (used for differential testing against the default path).
 * `GRLBWT_EXTERNAL_CHUNK_MB=N` — target chunk size in MiB for the external path
-  (`N > 0`; still capped at 3.9 GB so local positions fit in 32 bits). The CLI
-  `--chunk-mb N` option sets the same value and takes precedence over this
-  environment variable.
+  (`N > 0`; default 512; still capped at 3.9 GB so local positions fit in 32
+  bits). The CLI `--chunk-mb N` option sets the same value and takes precedence
+  over this environment variable.
 * `GRLBWT_EXTERNAL_PARALLEL=N` — number of chunks built concurrently in the
-  external path (1-32; default is bounded by available memory, worker threads,
-  and 8). The CLI `--external-parallel N` option sets the same value and takes
-  precedence over this environment variable.
+  external path (1-32; default 1). The CLI `--external-parallel N` option sets
+  the same value and takes precedence over this environment variable.
 * `GRLBWT_THREADS=N` — number of worker threads for the parallel phases
   (a positive value up to 32; default: available parallelism, capped at 32).
   The CLI `-t/--threads` option sets the same count.
