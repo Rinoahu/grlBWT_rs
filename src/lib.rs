@@ -19,6 +19,11 @@ static WORKER_THREADS: AtomicUsize = AtomicUsize::new(0);
 /// `GRLBWT_EXTERNAL_CHUNK_MB` or the memory-based default".
 static EXTERNAL_CHUNK_MB: AtomicU64 = AtomicU64::new(0);
 
+/// Override for the number of concurrently built external-path chunks,
+/// settable via [`set_external_parallel`].  0 means "not set, use
+/// `GRLBWT_EXTERNAL_PARALLEL` or the memory-based default".
+static EXTERNAL_PARALLEL: AtomicUsize = AtomicUsize::new(0);
+
 /// Set the number of worker threads used by the parallel phases of the
 /// pipeline (file reads, scan/remap, statistics, L/S flag and bucket
 /// construction, LMS naming and seed preparation, and BWT encoding).
@@ -35,6 +40,15 @@ pub fn set_worker_threads(n: usize) {
 /// capped at 3.9 GB internally.
 pub fn set_external_chunk_mb(mb: u64) {
     EXTERNAL_CHUNK_MB.store(mb, Ordering::Relaxed);
+}
+
+/// Set the number of chunks built concurrently by the external-memory
+/// byte-collection path.  This takes precedence over
+/// `GRLBWT_EXTERNAL_PARALLEL`; passing 0 restores the environment/default
+/// behavior.  Values are clamped to 1..=32 (the effective count is also
+/// bounded by the number of input chunks and worker threads).
+pub fn set_external_parallel(n: usize) {
+    EXTERNAL_PARALLEL.store(n.min(32), Ordering::Relaxed);
 }
 
 fn worker_count() -> usize {
@@ -3664,6 +3678,10 @@ fn choose_external_chunk_target() -> usize {
 
 fn choose_external_parallelism(target: usize, total_threads: usize) -> usize {
     let total_threads = total_threads.max(1);
+    let cli = EXTERNAL_PARALLEL.load(Ordering::Relaxed);
+    if cli > 0 {
+        return cli.min(32);
+    }
     if let Some(v) = std::env::var("GRLBWT_EXTERNAL_PARALLEL")
         .ok()
         .and_then(|s| s.trim().parse::<usize>().ok())

@@ -1,6 +1,6 @@
 use grlbwt::{
-    build_rl_bwt_write, format_cpp_default, set_external_chunk_mb, set_temp_directory,
-    set_worker_threads, BuildWriteError, CellWidth,
+    build_rl_bwt_write, format_cpp_default, set_external_chunk_mb, set_external_parallel,
+    set_temp_directory, set_worker_threads, BuildWriteError, CellWidth,
 };
 use std::env;
 use std::fs;
@@ -34,6 +34,7 @@ fn help_text(program: &str) -> String {
             "  -b,--run-len-bytes   Max. number of bytes to encode the run lengths in the recursive BWTs (def. 1)\n",
             "  -T,--tmp             Temporary folder (def. /tmp/grl.bwt.xxxx)\n",
             "      --chunk-mb       Chunk size in MiB for the external-memory path (def. automatic)\n",
+            "      --external-parallel  Concurrent chunks built in the external-memory path (def. automatic)\n",
             "  -v,--version         Print the software version and exit\n",
             "\n"
         ),
@@ -50,6 +51,7 @@ fn missing_value(opt: &str) -> ! {
         "--run-len-bytes" => "1 required UINT:INT in [0 - 5] missing",
         "--tmp" => "1 required TEXT:DIR missing",
         "--chunk-mb" => "1 required UINT missing",
+        "--external-parallel" => "1 required UINT missing",
         _ => "1 required  missing",
     };
     usage_error(114, &format!("{}: {}", opt, desc));
@@ -429,6 +431,7 @@ fn main() {
     let mut runlen_vals: Vec<String> = Vec::new();
     let mut tmp_vals: Vec<String> = Vec::new();
     let mut chunk_mb_vals: Vec<String> = Vec::new();
+    let mut external_par_vals: Vec<String> = Vec::new();
     let mut version_vals: Vec<String> = Vec::new();
     let mut show_help = false;
     // Entries are (is_positional_marker, token); ordering mirrors CLI11's
@@ -464,7 +467,7 @@ fn main() {
                         version_vals.push(v);
                     }
                     "output-file" | "alphabet" | "threads" | "hbuff" | "run-len-bytes" | "tmp"
-                    | "chunk-mb" => {
+                    | "chunk-mb" | "external-parallel" => {
                         let canonical = match name {
                             "output-file" => "--output-file",
                             "alphabet" => "--alphabet",
@@ -473,6 +476,7 @@ fn main() {
                             "run-len-bytes" => "--run-len-bytes",
                             "tmp" => "--tmp",
                             "chunk-mb" => "--chunk-mb",
+                            "external-parallel" => "--external-parallel",
                             _ => unreachable!(),
                         };
                         let value = match inline {
@@ -490,6 +494,7 @@ fn main() {
                             "--run-len-bytes" => runlen_vals.push(value),
                             "--tmp" => tmp_vals.push(value),
                             "--chunk-mb" => chunk_mb_vals.push(value),
+                            "--external-parallel" => external_par_vals.push(value),
                             _ => unreachable!(),
                         }
                     }
@@ -725,6 +730,31 @@ fn main() {
     }
     if let Some(v) = chunk_mb_vals.last() {
         set_external_chunk_mb(lexical_unsigned(v, 64).unwrap());
+    }
+
+    for v in &external_par_vals {
+        let valid = lexical_unsigned(v, 64).map(|n| n > 0).unwrap_or(false);
+        if !valid {
+            usage_error(
+                105,
+                &format!(
+                    "--external-parallel: Value {} not in range 1 to 18446744073709551615",
+                    v
+                ),
+            );
+        }
+    }
+    if external_par_vals.len() > 1 {
+        usage_error(
+            114,
+            &format!(
+                "--external-parallel: At Most 1 required but received {}",
+                external_par_vals.len()
+            ),
+        );
+    }
+    if let Some(v) = external_par_vals.last() {
+        set_external_parallel(lexical_unsigned(v, 64).unwrap() as usize);
     }
 
     let mut show_version = false;

@@ -66,6 +66,7 @@ Useful flags:
 | `-f, --hbuff` | Accepted for CLI compatibility; no effect (there is no hash-table parsing step) |
 | `-T, --tmp` | Base directory for the temporary workspace and temporary suffix-array files (default `/tmp`); the workspace folder is created and removed by the CLI, and temporary files are placed inside it |
 | `--chunk-mb` | Target chunk size in MiB for the external-memory path (default: automatic from available RAM; effective value capped at 3.9 GB). Takes precedence over `GRLBWT_EXTERNAL_CHUNK_MB`; ignored by non-external paths |
+| `--external-parallel` | Number of chunks built concurrently in the external-memory path (1-32, default automatic from available RAM/threads; takes precedence over `GRLBWT_EXTERNAL_PARALLEL`) |
 
 Parallelism: inputs of at least 1 MiB run these phases on scoped worker threads
 (at most 32): parallel positional reads for large regular input files; the input
@@ -99,9 +100,9 @@ files in the `-T` workspace (4 bytes per suffix, or 8 bytes for a chunk larger
 than 4 GiB). It then loads the original text into memory and performs a
 look-ahead k-way merge of the sorted runs, streaming the final `.rl_bwt` directly
 to the output file. Chunk builds can run in parallel batches sized from current
-available memory (`GRLBWT_EXTERNAL_PARALLEL` overrides the batch count); the
-output is byte-identical for every thread count, chunk size, and parallel batch
-size. Chunk SA-IS arrays stay in memory because each chunk is sized to fit, and
+available memory (`--external-parallel N` or `GRLBWT_EXTERNAL_PARALLEL=N`
+overrides the batch count, with the CLI option taking precedence); the output is
+byte-identical for every thread count, chunk size, and parallel batch size. Chunk SA-IS arrays stay in memory because each chunk is sized to fit, and
 temporary run files require at least `4 * input_length` bytes of free space in
 the `-T` filesystem (2.23 TB for the 558,079,148,823-byte `core_nt_0.fsa`). The
 final merge keeps the raw input in memory plus small run-reader/output buffers
@@ -127,7 +128,8 @@ Environment variables understood by the Rust build (all optional):
   environment variable.
 * `GRLBWT_EXTERNAL_PARALLEL=N` — number of chunks built concurrently in the
   external path (1-32; default is bounded by available memory, worker threads,
-  and 8).
+  and 8). The CLI `--external-parallel N` option sets the same value and takes
+  precedence over this environment variable.
 * `GRLBWT_THREADS=N` — number of worker threads for the parallel phases
   (a positive value up to 32; default: available parallelism, capped at 32).
   The CLI `-t/--threads` option sets the same count.
