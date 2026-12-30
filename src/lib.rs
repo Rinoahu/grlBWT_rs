@@ -16,7 +16,7 @@ static WORKER_THREADS: AtomicUsize = AtomicUsize::new(0);
 
 /// Override for the external-path chunk target in MiB, settable via
 /// [`set_external_chunk_mb`].  0 means "not set, use
-/// `GRLBWT_EXTERNAL_CHUNK_MB` or the 512 MiB default".
+/// `GRLBWT_EXTERNAL_CHUNK_MB` or the 1024 MiB default".
 static EXTERNAL_CHUNK_MB: AtomicU64 = AtomicU64::new(0);
 
 /// Override for the number of concurrently built external-path chunks,
@@ -36,8 +36,8 @@ pub fn set_worker_threads(n: usize) {
 
 /// Set the target chunk size in MiB for the external-memory byte-collection
 /// path.  This takes precedence over `GRLBWT_EXTERNAL_CHUNK_MB`; passing 0
-/// restores the environment/default behavior (512 MiB).  The effective target
-/// is still capped at 3.9 GB internally.
+/// restores the environment/default behavior (1024 MiB).  Values are honored
+/// as requested (chunks above 4 GiB use 64-bit indices/records).
 pub fn set_external_chunk_mb(mb: u64) {
     EXTERNAL_CHUNK_MB.store(mb, Ordering::Relaxed);
 }
@@ -3632,7 +3632,7 @@ fn preflight_external_input(path: &str) -> Result<(), String> {
 }
 
 fn choose_external_chunk_target() -> usize {
-    const DEFAULT_CHUNK_BYTES: u64 = 512 << 20;
+    const DEFAULT_CHUNK_BYTES: u64 = 1024 << 20;
     let cli_mb = EXTERNAL_CHUNK_MB.load(Ordering::Relaxed);
     let override_bytes = if cli_mb > 0 {
         Some(cli_mb.saturating_mul(1 << 20))
@@ -3643,30 +3643,8 @@ fn choose_external_chunk_target() -> usize {
             .filter(|&v| v > 0)
             .map(|mb| mb.saturating_mul(1 << 20))
     };
-    let target = override_bytes.unwrap_or(DEFAULT_CHUNK_BYTES);
-    let threads = worker_count().max(1);
-    let mut id_bits = 0usize;
-    let mut cap = 1usize;
-    while cap < threads {
-        cap <<= 1;
-        id_bits += 1;
-    }
-    let max_local = if id_bits < 32 {
-        (1u64 << (32 - id_bits)) - 1
-    } else {
-        0
-    };
-    let par_cap = (threads as u64)
-        .saturating_mul(max_local)
-        .min(usize::MAX as u64) as usize;
-    // Keep chunks below 4 GiB so a local suffix position fits in 32 bits and
-    // each run record costs only 4 bytes.  The remaining margin accommodates
-    // a complete final line when splitting at a separator.
-    const HARD_CAP: usize = 3_900_000_000;
-    (target as usize)
-        .min(HARD_CAP)
-        .min(par_cap.max(1))
-        .max(1)
+    let target = override_bytes.unwrap_or(DEFAULT_CHUNK_BYTES).max(1);
+    usize::try_from(target).unwrap_or(usize::MAX).max(1)
 }
 
 fn choose_external_parallelism(_target: usize, _total_threads: usize) -> usize {
@@ -4299,17 +4277,22 @@ fn build_external_byte_rl_bwt(
         .map_err(|e| map_build(e))?;
     let sep = last[0];
 
-    // A run stores one local offset per suffix: four bytes while chunks are
-    // kept below 4 GiB.  The temporary directory must hold all run files.
-    let min_temp = len_u64.saturating_mul(4);
+    let profile = std::env::var_os("GRLBWT_PROFILE").is_some();
+    let t_start = std::time::Instant::now();
+    let target = choose_external_chunk_target();
+
+    // A run stores one local offset per suffix: four bytes for chunks up to
+    // 4 GiB and eight bytes above that.  Chunk splitting may overshoot the
+    // target by up to one 8 MiB read block to finish a line.
+    let max_chunk_len = (target as u64)
+        .saturating_add(8 << 20)
+        .min(len_u64);
+    let rec_width: u64 = if max_chunk_len > u32::MAX as u64 { 8 } else { 4 };
+    let min_temp = len_u64.saturating_mul(rec_width);
     let mut temp = TempCtx::new(min_temp).map_err(|e| map_build(e))?;
     temp.force_mem_sa = true;
     let mut guard = TempRunGuard::default();
     let mut runs: Vec<ExternalRun> = Vec::new();
-
-    let profile = std::env::var_os("GRLBWT_PROFILE").is_some();
-    let t_start = std::time::Instant::now();
-    let target = choose_external_chunk_target();
     if profile {
         eprintln!(
             "external: input={} bytes chunk_target={} bytes",
